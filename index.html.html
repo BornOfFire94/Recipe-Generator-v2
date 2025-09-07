@@ -1,0 +1,916 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Professional Recipe Book Creator</title>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.2.0/umd/react.production.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.2.0/umd/react-dom.production.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.23.5/babel.min.js"></script>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/crypto-js/4.1.1/crypto-js.min.js"></script>
+    <style>
+        .icon {
+            width: 16px;
+            height: 16px;
+            display: inline-block;
+            vertical-align: middle;
+        }
+        .icon-lg {
+            width: 48px;
+            height: 48px;
+        }
+        .login-bg {
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+        }
+    </style>
+</head>
+<body>
+    <div id="root"></div>
+
+    <script type="text/babel">
+        const { useState, useEffect } = React;
+
+        // Authentication and Storage Service
+        const AuthService = {
+            // Real localStorage implementation for persistent data across browser sessions
+            storage: {
+                get: (key) => localStorage.getItem(key),
+                set: (key, value) => localStorage.setItem(key, value),
+                delete: (key) => localStorage.removeItem(key)
+            },
+
+            hashPassword: (password) => {
+                return CryptoJS.SHA256(password).toString();
+            },
+
+            register: (username, password, email) => {
+                const users = AuthService.getUsers();
+                if (users.find(u => u.username === username)) {
+                    throw new Error('Username already exists');
+                }
+                if (users.find(u => u.email === email)) {
+                    throw new Error('Email already exists');
+                }
+                
+                const hashedPassword = AuthService.hashPassword(password);
+                const newUser = {
+                    id: Date.now(),
+                    username,
+                    email,
+                    password: hashedPassword,
+                    createdAt: new Date().toISOString()
+                };
+                
+                users.push(newUser);
+                AuthService.storage.set('users', JSON.stringify(users));
+                return { id: newUser.id, username, email };
+            },
+
+            login: (username, password) => {
+                const users = AuthService.getUsers();
+                const hashedPassword = AuthService.hashPassword(password);
+                const user = users.find(u => u.username === username && u.password === hashedPassword);
+                
+                if (!user) {
+                    throw new Error('Invalid username or password');
+                }
+                
+                const userSession = { id: user.id, username: user.username, email: user.email };
+                AuthService.storage.set('currentUser', JSON.stringify(userSession));
+                return userSession;
+            },
+
+            logout: () => {
+                AuthService.storage.delete('currentUser');
+            },
+
+            getCurrentUser: () => {
+                const userStr = AuthService.storage.get('currentUser');
+                return userStr ? JSON.parse(userStr) : null;
+            },
+
+            getUsers: () => {
+                const usersStr = AuthService.storage.get('users');
+                return usersStr ? JSON.parse(usersStr) : [];
+            },
+
+            saveUserRecipes: (userId, recipes) => {
+                AuthService.storage.set(`recipes_${userId}`, JSON.stringify(recipes));
+            },
+
+            getUserRecipes: (userId) => {
+                const recipesStr = AuthService.storage.get(`recipes_${userId}`);
+                return recipesStr ? JSON.parse(recipesStr) : [];
+            }
+        };
+
+        const LoginForm = ({ onLogin }) => {
+            const [isLogin, setIsLogin] = useState(true);
+            const [formData, setFormData] = useState({
+                username: '',
+                email: '',
+                password: '',
+                confirmPassword: ''
+            });
+            const [error, setError] = useState('');
+            const [loading, setLoading] = useState(false);
+
+            const handleSubmit = async (e) => {
+                e.preventDefault();
+                setError('');
+                setLoading(true);
+
+                try {
+                    if (isLogin) {
+                        const user = AuthService.login(formData.username, formData.password);
+                        onLogin(user);
+                    } else {
+                        if (formData.password !== formData.confirmPassword) {
+                            throw new Error('Passwords do not match');
+                        }
+                        if (formData.password.length < 6) {
+                            throw new Error('Password must be at least 6 characters long');
+                        }
+                        
+                        const user = AuthService.register(formData.username, formData.password, formData.email);
+                        const loginUser = AuthService.login(formData.username, formData.password);
+                        onLogin(loginUser);
+                    }
+                } catch (err) {
+                    setError(err.message);
+                } finally {
+                    setLoading(false);
+                }
+            };
+
+            return (
+                <div className="min-h-screen login-bg flex items-center justify-center p-4">
+                    <div className="bg-white rounded-lg shadow-xl p-8 w-full max-w-md">
+                        <div className="text-center mb-8">
+                            <h1 className="text-3xl font-bold text-gray-800 mb-2">
+                                📖 Recipe Book Creator
+                            </h1>
+                            <p className="text-gray-600">
+                                {isLogin ? 'Sign in to your account' : 'Create your account'}
+                            </p>
+                        </div>
+
+                        {error && (
+                            <div className="bg-red-50 border border-red-200 text-red-700 px-4 py-3 rounded mb-4">
+                                {error}
+                            </div>
+                        )}
+
+                        <form onSubmit={handleSubmit} className="space-y-4">
+                            <div>
+                                <label className="block text-sm font-medium text-gray-700 mb-1">
+                                    Username
+                                </label>
+                                <input
+                                    type="text"
+                                    required
+                                    value={formData.username}
+                                    onChange={(e) => setFormData(prev => ({ ...prev, username: e.target.value }))}
+                                    className="w-full p-3 border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+                                    placeholder="Enter your username"
+                                />
+                            </div>
+
+                            {!isLogin && (
+                                <div>
+                                    <label className="block text-sm font-medium text-gray-700 mb-1">
+                                        Email
+                                    </label>
+                                    <input
+                                        type="email"
+                                        required
+                                        value={formData.email}
+                                        onChange={(e) => setFormData(prev => ({ ...prev, email: e.target.value }))}
+                                        className="w-full p-3 border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+                                        placeholder="Enter your email"
+                                    />
+                                </div>
+                            )}
+
+                            <div>
+                                <label className="block text-sm font-medium text-gray-700 mb-1">
+                                    Password
+                                </label>
+                                <input
+                                    type="password"
+                                    required
+                                    value={formData.password}
+                                    onChange={(e) => setFormData(prev => ({ ...prev, password: e.target.value }))}
+                                    className="w-full p-3 border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+                                    placeholder="Enter your password"
+                                />
+                            </div>
+
+                            {!isLogin && (
+                                <div>
+                                    <label className="block text-sm font-medium text-gray-700 mb-1">
+                                        Confirm Password
+                                    </label>
+                                    <input
+                                        type="password"
+                                        required
+                                        value={formData.confirmPassword}
+                                        onChange={(e) => setFormData(prev => ({ ...prev, confirmPassword: e.target.value }))}
+                                        className="w-full p-3 border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+                                        placeholder="Confirm your password"
+                                    />
+                                </div>
+                            )}
+
+                            <button
+                                type="submit"
+                                disabled={loading}
+                                className="w-full bg-blue-600 text-white py-3 px-4 rounded-md hover:bg-blue-700 transition-colors font-medium disabled:bg-gray-400 disabled:cursor-not-allowed"
+                            >
+                                {loading ? '⏳ Processing...' : (isLogin ? 'Sign In' : 'Create Account')}
+                            </button>
+                        </form>
+
+                        <div className="mt-6 text-center">
+                            <button
+                                onClick={() => {
+                                    setIsLogin(!isLogin);
+                                    setError('');
+                                    setFormData({ username: '', email: '', password: '', confirmPassword: '' });
+                                }}
+                                className="text-blue-600 hover:underline"
+                            >
+                                {isLogin 
+                                    ? "Don't have an account? Sign up" 
+                                    : "Already have an account? Sign in"
+                                }
+                            </button>
+                        </div>
+
+                        <div className="mt-6 p-4 bg-gray-50 rounded-md">
+                            <h3 className="font-medium text-gray-800 mb-2">Demo Accounts:</h3>
+                            <p className="text-sm text-gray-600">
+                                Try: <strong>demo</strong> / <strong>password</strong><br/>
+                                Or create your own account!
+                            </p>
+                        </div>
+                    </div>
+                </div>
+            );
+        };
+
+        const RecipeBookApp = () => {
+            const [user, setUser] = useState(null);
+            const [recipes, setRecipes] = useState([]);
+            const [activeTab, setActiveTab] = useState('add');
+            const [recipeType, setRecipeType] = useState('food');
+            const [showPreview, setShowPreview] = useState(false);
+
+            const recipeTypes = {
+                food: { label: 'Food Recipes', color: 'bg-orange-500', icon: '🍳' },
+                canning: { label: 'Canning & Preserving', color: 'bg-green-500', icon: '🥫' },
+                soap: { label: 'Soap Making', color: 'bg-blue-500', icon: '🧼' },
+                toiletries: { label: 'Homemade Toiletries', color: 'bg-purple-500', icon: '🧴' }
+            };
+
+            const [formData, setFormData] = useState({
+                title: '',
+                description: '',
+                servings: '',
+                prepTime: '',
+                cookTime: '',
+                totalTime: '',
+                difficulty: 'Easy',
+                ingredients: [''],
+                instructions: [''],
+                notes: '',
+                safetyWarnings: '',
+                storage: '',
+                shelfLife: '',
+                equipment: [''],
+                tips: ''
+            });
+
+            // Initialize demo account and check for existing user
+            useEffect(() => {
+                // Create demo account if it doesn't exist
+                try {
+                    const users = AuthService.getUsers();
+                    if (!users.find(u => u.username === 'demo')) {
+                        AuthService.register('demo', 'password', 'demo@example.com');
+                    }
+                } catch (e) {
+                    // Demo account already exists
+                }
+
+                // Check for existing user session
+                const currentUser = AuthService.getCurrentUser();
+                if (currentUser) {
+                    setUser(currentUser);
+                    loadUserRecipes(currentUser.id);
+                }
+            }, []);
+
+            const loadUserRecipes = (userId) => {
+                const userRecipes = AuthService.getUserRecipes(userId);
+                setRecipes(userRecipes);
+            };
+
+            const saveRecipes = (newRecipes) => {
+                if (user) {
+                    AuthService.saveUserRecipes(user.id, newRecipes);
+                    setRecipes(newRecipes);
+                }
+            };
+
+            const handleLogin = (userData) => {
+                setUser(userData);
+                loadUserRecipes(userData.id);
+            };
+
+            const handleLogout = () => {
+                AuthService.logout();
+                setUser(null);
+                setRecipes([]);
+                setActiveTab('add');
+                resetForm();
+            };
+
+            const resetForm = () => {
+                setFormData({
+                    title: '',
+                    description: '',
+                    servings: '',
+                    prepTime: '',
+                    cookTime: '',
+                    totalTime: '',
+                    difficulty: 'Easy',
+                    ingredients: [''],
+                    instructions: [''],
+                    notes: '',
+                    safetyWarnings: '',
+                    storage: '',
+                    shelfLife: '',
+                    equipment: [''],
+                    tips: ''
+                });
+            };
+
+            const addListItem = (field) => {
+                setFormData(prev => ({
+                    ...prev,
+                    [field]: [...prev[field], '']
+                }));
+            };
+
+            const removeListItem = (field, index) => {
+                setFormData(prev => ({
+                    ...prev,
+                    [field]: prev[field].filter((_, i) => i !== index)
+                }));
+            };
+
+            const updateListItem = (field, index, value) => {
+                setFormData(prev => ({
+                    ...prev,
+                    [field]: prev[field].map((item, i) => i === index ? value : item)
+                }));
+            };
+
+            const handleSubmit = () => {
+                if (!formData.title.trim()) {
+                    alert('Please enter a recipe title');
+                    return;
+                }
+                const newRecipe = {
+                    ...formData,
+                    type: recipeType,
+                    id: Date.now(),
+                    userId: user.id,
+                    createdAt: new Date().toISOString(),
+                    ingredients: formData.ingredients.filter(i => i.trim()),
+                    instructions: formData.instructions.filter(i => i.trim()),
+                    equipment: formData.equipment.filter(i => i.trim())
+                };
+                const updatedRecipes = [...recipes, newRecipe];
+                saveRecipes(updatedRecipes);
+                resetForm();
+                alert('Recipe added successfully!');
+            };
+
+            const deleteRecipe = (id) => {
+                const updatedRecipes = recipes.filter(recipe => recipe.id !== id);
+                saveRecipes(updatedRecipes);
+            };
+
+            const generateRecipeBook = () => {
+                const groupedRecipes = recipes.reduce((acc, recipe) => {
+                    if (!acc[recipe.type]) acc[recipe.type] = [];
+                    acc[recipe.type].push(recipe);
+                    return acc;
+                }, {});
+
+                const bookContent = Object.entries(groupedRecipes)
+                    .map(([type, typeRecipes]) => {
+                        const typeLabel = recipeTypes[type]?.label || type;
+                        const recipeContent = typeRecipes.map(recipe => {
+                            let content = `## ${recipe.title}\n\n`;
+                            if (recipe.description) content += `*${recipe.description}*\n\n`;
+                            
+                            if (recipe.servings) content += `**Servings:** ${recipe.servings}  \n`;
+                            if (recipe.prepTime) content += `**Prep Time:** ${recipe.prepTime}  \n`;
+                            if (recipe.cookTime) content += `**Cook Time:** ${recipe.cookTime}  \n`;
+                            if (recipe.totalTime) content += `**Total Time:** ${recipe.totalTime}  \n`;
+                            if (recipe.difficulty) content += `**Difficulty:** ${recipe.difficulty}  \n`;
+                            if (recipe.shelfLife) content += `**Shelf Life:** ${recipe.shelfLife}  \n`;
+                            content += '\n';
+
+                            if (recipe.safetyWarnings) {
+                                content += `### ⚠️ Safety Warnings\n${recipe.safetyWarnings}\n\n`;
+                            }
+
+                            if (recipe.equipment.length > 0) {
+                                content += `### Equipment Needed\n`;
+                                recipe.equipment.forEach(item => content += `- ${item}\n`);
+                                content += '\n';
+                            }
+
+                            if (recipe.ingredients.length > 0) {
+                                content += `### Ingredients\n`;
+                                recipe.ingredients.forEach(ingredient => content += `- ${ingredient}\n`);
+                                content += '\n';
+                            }
+
+                            if (recipe.instructions.length > 0) {
+                                content += `### Instructions\n`;
+                                recipe.instructions.forEach((instruction, i) => {
+                                    content += `${i + 1}. ${instruction}\n`;
+                                });
+                                content += '\n';
+                            }
+
+                            if (recipe.storage) {
+                                content += `### Storage\n${recipe.storage}\n\n`;
+                            }
+
+                            if (recipe.tips) {
+                                content += `### Tips\n${recipe.tips}\n\n`;
+                            }
+
+                            if (recipe.notes) {
+                                content += `### Notes\n${recipe.notes}\n\n`;
+                            }
+
+                            return content;
+                        }).join('\n---\n\n');
+
+                        return `# ${typeLabel}\n\n${recipeContent}`;
+                    }).join('\n\n');
+
+                const fullBook = `# ${user.username}'s Recipe Book\n\n*Generated with Recipe Book Creator*\n\n${bookContent}`;
+                
+                const blob = new Blob([fullBook], { type: 'text/markdown' });
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = url;
+                a.download = `${user.username}-recipe-book.md`;
+                a.click();
+                URL.revokeObjectURL(url);
+            };
+
+            if (!user) {
+                return <LoginForm onLogin={handleLogin} />;
+            }
+
+            const renderForm = () => (
+                <div className="space-y-6">
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                        <div>
+                            <label className="block text-sm font-medium text-gray-700 mb-1">Recipe Type</label>
+                            <select
+                                value={recipeType}
+                                onChange={(e) => setRecipeType(e.target.value)}
+                                className="w-full p-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+                            >
+                                {Object.entries(recipeTypes).map(([key, type]) => (
+                                    <option key={key} value={key}>{type.label}</option>
+                                ))}
+                            </select>
+                        </div>
+                        
+                        <div>
+                            <label className="block text-sm font-medium text-gray-700 mb-1">Difficulty Level</label>
+                            <select
+                                value={formData.difficulty}
+                                onChange={(e) => setFormData(prev => ({ ...prev, difficulty: e.target.value }))}
+                                className="w-full p-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+                            >
+                                <option>Easy</option>
+                                <option>Medium</option>
+                                <option>Hard</option>
+                                <option>Expert</option>
+                            </select>
+                        </div>
+                    </div>
+
+                    <div>
+                        <label className="block text-sm font-medium text-gray-700 mb-1">Recipe Title *</label>
+                        <input
+                            type="text"
+                            value={formData.title}
+                            onChange={(e) => setFormData(prev => ({ ...prev, title: e.target.value }))}
+                            className="w-full p-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+                        />
+                    </div>
+
+                    <div>
+                        <label className="block text-sm font-medium text-gray-700 mb-1">Description</label>
+                        <textarea
+                            value={formData.description}
+                            onChange={(e) => setFormData(prev => ({ ...prev, description: e.target.value }))}
+                            className="w-full p-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+                            rows="3"
+                        />
+                    </div>
+
+                    <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+                        <div>
+                            <label className="block text-sm font-medium text-gray-700 mb-1">
+                                {recipeType === 'food' ? 'Servings' : 'Yield'}
+                            </label>
+                            <input
+                                type="text"
+                                value={formData.servings}
+                                onChange={(e) => setFormData(prev => ({ ...prev, servings: e.target.value }))}
+                                className="w-full p-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+                            />
+                        </div>
+                        
+                        <div>
+                            <label className="block text-sm font-medium text-gray-700 mb-1">Prep Time</label>
+                            <input
+                                type="text"
+                                value={formData.prepTime}
+                                onChange={(e) => setFormData(prev => ({ ...prev, prepTime: e.target.value }))}
+                                className="w-full p-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+                            />
+                        </div>
+                        
+                        <div>
+                            <label className="block text-sm font-medium text-gray-700 mb-1">
+                                {recipeType === 'food' ? 'Cook Time' : 'Process Time'}
+                            </label>
+                            <input
+                                type="text"
+                                value={formData.cookTime}
+                                onChange={(e) => setFormData(prev => ({ ...prev, cookTime: e.target.value }))}
+                                className="w-full p-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+                            />
+                        </div>
+                        
+                        <div>
+                            <label className="block text-sm font-medium text-gray-700 mb-1">Total Time</label>
+                            <input
+                                type="text"
+                                value={formData.totalTime}
+                                onChange={(e) => setFormData(prev => ({ ...prev, totalTime: e.target.value }))}
+                                className="w-full p-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+                            />
+                        </div>
+                    </div>
+
+                    {(recipeType === 'soap' || recipeType === 'toiletries' || recipeType === 'canning') && (
+                        <div>
+                            <label className="block text-sm font-medium text-red-600 mb-1">⚠️ Safety Warnings</label>
+                            <textarea
+                                value={formData.safetyWarnings}
+                                onChange={(e) => setFormData(prev => ({ ...prev, safetyWarnings: e.target.value }))}
+                                className="w-full p-2 border border-red-300 rounded-md focus:ring-2 focus:ring-red-500 focus:border-red-500"
+                                rows="2"
+                                placeholder="Important safety information, protective equipment needed, etc."
+                            />
+                        </div>
+                    )}
+
+                    <div>
+                        <label className="block text-sm font-medium text-gray-700 mb-1">Equipment Needed</label>
+                        {formData.equipment.map((item, index) => (
+                            <div key={index} className="flex gap-2 mb-2">
+                                <input
+                                    type="text"
+                                    value={item}
+                                    onChange={(e) => updateListItem('equipment', index, e.target.value)}
+                                    className="flex-1 p-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+                                    placeholder="e.g., Large mixing bowl, Digital scale, Safety goggles"
+                                />
+                                {formData.equipment.length > 1 && (
+                                    <button
+                                        type="button"
+                                        onClick={() => removeListItem('equipment', index)}
+                                        className="px-3 py-2 text-red-600 hover:bg-red-50 rounded-md"
+                                    >
+                                        🗑️
+                                    </button>
+                                )}
+                            </div>
+                        ))}
+                        <button
+                            type="button"
+                            onClick={() => addListItem('equipment')}
+                            className="text-blue-600 hover:bg-blue-50 px-3 py-2 rounded-md text-sm"
+                        >
+                            + Add Equipment
+                        </button>
+                    </div>
+
+                    <div>
+                        <label className="block text-sm font-medium text-gray-700 mb-1">Ingredients *</label>
+                        {formData.ingredients.map((ingredient, index) => (
+                            <div key={index} className="flex gap-2 mb-2">
+                                <input
+                                    type="text"
+                                    value={ingredient}
+                                    onChange={(e) => updateListItem('ingredients', index, e.target.value)}
+                                    className="flex-1 p-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+                                    placeholder="e.g., 2 cups all-purpose flour, 500g coconut oil, 1 tablespoon honey"
+                                />
+                                {formData.ingredients.length > 1 && (
+                                    <button
+                                        type="button"
+                                        onClick={() => removeListItem('ingredients', index)}
+                                        className="px-3 py-2 text-red-600 hover:bg-red-50 rounded-md"
+                                    >
+                                        🗑️
+                                    </button>
+                                )}
+                            </div>
+                        ))}
+                        <button
+                            type="button"
+                            onClick={() => addListItem('ingredients')}
+                            className="text-blue-600 hover:bg-blue-50 px-3 py-2 rounded-md text-sm"
+                        >
+                            + Add Ingredient
+                        </button>
+                    </div>
+
+                    <div>
+                        <label className="block text-sm font-medium text-gray-700 mb-1">Instructions *</label>
+                        {formData.instructions.map((instruction, index) => (
+                            <div key={index} className="mb-3">
+                                <div className="flex gap-2">
+                                    <span className="text-sm text-gray-500 mt-2 min-w-[20px]">{index + 1}.</span>
+                                    <textarea
+                                        value={instruction}
+                                        onChange={(e) => updateListItem('instructions', index, e.target.value)}
+                                        className="flex-1 p-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+                                        rows="2"
+                                        placeholder="Describe each step clearly and in detail"
+                                    />
+                                    {formData.instructions.length > 1 && (
+                                        <button
+                                            type="button"
+                                            onClick={() => removeListItem('instructions', index)}
+                                            className="px-3 py-2 text-red-600 hover:bg-red-50 rounded-md"
+                                        >
+                                            🗑️
+                                        </button>
+                                    )}
+                                </div>
+                            </div>
+                        ))}
+                        <button
+                            type="button"
+                            onClick={() => addListItem('instructions')}
+                            className="text-blue-600 hover:bg-blue-50 px-3 py-2 rounded-md text-sm"
+                        >
+                            + Add Step
+                        </button>
+                    </div>
+
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                        <div>
+                            <label className="block text-sm font-medium text-gray-700 mb-1">Storage Instructions</label>
+                            <textarea
+                                value={formData.storage}
+                                onChange={(e) => setFormData(prev => ({ ...prev, storage: e.target.value }))}
+                                className="w-full p-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+                                rows="2"
+                                placeholder="How to store the finished product"
+                            />
+                        </div>
+                        
+                        <div>
+                            <label className="block text-sm font-medium text-gray-700 mb-1">Shelf Life</label>
+                            <input
+                                type="text"
+                                value={formData.shelfLife}
+                                onChange={(e) => setFormData(prev => ({ ...prev, shelfLife: e.target.value }))}
+                                className="w-full p-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+                                placeholder="e.g., 3 days, 6 months, 1 year"
+                            />
+                        </div>
+                    </div>
+
+                    <div>
+                        <label className="block text-sm font-medium text-gray-700 mb-1">Tips & Variations</label>
+                        <textarea
+                            value={formData.tips}
+                            onChange={(e) => setFormData(prev => ({ ...prev, tips: e.target.value }))}
+                            className="w-full p-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+                            rows="2"
+                            placeholder="Helpful tips, variations, or troubleshooting advice"
+                        />
+                    </div>
+
+                    <div>
+                        <label className="block text-sm font-medium text-gray-700 mb-1">Additional Notes</label>
+                        <textarea
+                            value={formData.notes}
+                            onChange={(e) => setFormData(prev => ({ ...prev, notes: e.target.value }))}
+                            className="w-full p-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+                            rows="3"
+                            placeholder="Any additional information, source, or personal notes"
+                        />
+                    </div>
+
+                    <button
+                        type="button"
+                        onClick={handleSubmit}
+                        className="w-full bg-blue-600 text-white py-3 px-6 rounded-md hover:bg-blue-700 transition-colors font-medium"
+                    >
+                        Add Recipe
+                    </button>
+                </div>
+            );
+
+            const renderRecipeList = () => (
+                <div className="space-y-4">
+                    <div className="flex justify-between items-center">
+                        <h2 className="text-xl font-semibold text-gray-800">My Recipes ({recipes.length})</h2>
+                        <div className="flex gap-2">
+                            <button
+                                onClick={() => setShowPreview(!showPreview)}
+                                className="flex items-center gap-2 px-4 py-2 bg-gray-600 text-white rounded-md hover:bg-gray-700"
+                            >
+                                👁️ {showPreview ? 'Hide Preview' : 'Preview Book'}
+                            </button>
+                            <button
+                                onClick={generateRecipeBook}
+                                disabled={recipes.length === 0}
+                                className="flex items-center gap-2 px-4 py-2 bg-green-600 text-white rounded-md hover:bg-green-700 disabled:bg-gray-300 disabled:cursor-not-allowed"
+                            >
+                                📥 Download Book
+                            </button>
+                        </div>
+                    </div>
+
+                    {recipes.length === 0 ? (
+                        <div className="text-center py-12 text-gray-500">
+                            <div className="text-5xl mb-4">📖</div>
+                            <p>No recipes added yet. Start by adding your first recipe!</p>
+                        </div>
+                    ) : (
+                        <>
+                            <div className="grid gap-4">
+                                {recipes.map((recipe) => {
+                                    const typeInfo = recipeTypes[recipe.type];
+                                    
+                                    return (
+                                        <div key={recipe.id} className="bg-white border border-gray-200 rounded-lg p-4 shadow-sm">
+                                            <div className="flex items-start justify-between">
+                                                <div className="flex-1">
+                                                    <div className="flex items-center gap-2 mb-2">
+                                                        <div className={`${typeInfo.color} p-1 rounded-full text-white`}>
+                                                            {typeInfo.icon}
+                                                        </div>
+                                                        <span className="text-sm text-gray-500">{typeInfo.label}</span>
+                                                        <span className="text-sm bg-gray-100 px-2 py-1 rounded">{recipe.difficulty}</span>
+                                                    </div>
+                                                    <h3 className="font-semibold text-lg text-gray-800 mb-1">{recipe.title}</h3>
+                                                    {recipe.description && (
+                                                        <p className="text-gray-600 text-sm mb-2">{recipe.description}</p>
+                                                    )}
+                                                    <div className="flex gap-4 text-sm text-gray-500">
+                                                        {recipe.servings && <span>Yield: {recipe.servings}</span>}
+                                                        {recipe.totalTime && <span>Time: {recipe.totalTime}</span>}
+                                                        {recipe.shelfLife && <span>Shelf Life: {recipe.shelfLife}</span>}
+                                                        <span>Added: {new Date(recipe.createdAt).toLocaleDateString()}</span>
+                                                    </div>
+                                                </div>
+                                                <button
+                                                    onClick={() => deleteRecipe(recipe.id)}
+                                                    className="text-red-600 hover:bg-red-50 p-2 rounded-md"
+                                                    title="Delete recipe"
+                                                >
+                                                    🗑️
+                                                </button>
+                                            </div>
+                                        </div>
+                                    );
+                                })}
+                            </div>
+
+                            {showPreview && (
+                                <div className="mt-8 p-6 bg-gray-50 rounded-lg">
+                                    <h3 className="text-lg font-semibold mb-4">Recipe Book Preview</h3>
+                                    <div className="bg-white p-6 rounded border max-h-96 overflow-y-auto text-sm">
+                                        <h1 className="text-2xl font-bold mb-4">{user.username}'s Recipe Book</h1>
+                                        <p className="text-gray-600 mb-6">Generated with Recipe Book Creator</p>
+                                        
+                                        {Object.entries(recipes.reduce((acc, recipe) => {
+                                            if (!acc[recipe.type]) acc[recipe.type] = [];
+                                            acc[recipe.type].push(recipe);
+                                            return acc;
+                                        }, {})).map(([type, typeRecipes]) => (
+                                            <div key={type} className="mb-8">
+                                                <h2 className="text-xl font-semibold mb-4 border-b pb-2">
+                                                    {recipeTypes[type]?.label || type}
+                                                </h2>
+                                                {typeRecipes.map(recipe => (
+                                                    <div key={recipe.id} className="mb-6 pb-4 border-b border-gray-200">
+                                                        <h3 className="font-semibold text-lg mb-2">{recipe.title}</h3>
+                                                        {recipe.description && <p className="text-gray-600 mb-2 italic">{recipe.description}</p>}
+                                                        <div className="text-sm text-gray-500 mb-2">
+                                                            {recipe.servings && <span className="mr-4">Servings: {recipe.servings}</span>}
+                                                            {recipe.totalTime && <span>Total Time: {recipe.totalTime}</span>}
+                                                        </div>
+                                                    </div>
+                                                ))}
+                                            </div>
+                                        ))}
+                                    </div>
+                                </div>
+                            )}
+                        </>
+                    )}
+                </div>
+            );
+
+            return (
+                <div className="min-h-screen bg-gray-100">
+                    <header className="bg-white shadow-sm border-b">
+                        <div className="max-w-6xl mx-auto px-4 py-4">
+                            <div className="flex justify-between items-center">
+                                <div>
+                                    <h1 className="text-2xl font-bold text-gray-800 flex items-center gap-2">
+                                        📖 Professional Recipe Book Creator
+                                    </h1>
+                                    <p className="text-gray-600 mt-1">Welcome, {user.username}! Create and organize your personal recipes</p>
+                                </div>
+                                <div className="flex items-center gap-4">
+                                    <div className="text-sm text-gray-600">
+                                        👤 {user.username}
+                                    </div>
+                                    <button
+                                        onClick={handleLogout}
+                                        className="px-4 py-2 bg-red-600 text-white rounded-md hover:bg-red-700 transition-colors"
+                                    >
+                                        🚪 Sign Out
+                                    </button>
+                                </div>
+                            </div>
+                        </div>
+                    </header>
+
+                    <nav className="bg-white border-b">
+                        <div className="max-w-6xl mx-auto px-4">
+                            <div className="flex space-x-8">
+                                <button
+                                    onClick={() => setActiveTab('add')}
+                                    className={`py-4 px-2 border-b-2 font-medium text-sm ${
+                                        activeTab === 'add'
+                                            ? 'border-blue-500 text-blue-600'
+                                            : 'border-transparent text-gray-500 hover:text-gray-700'
+                                    }`}
+                                >
+                                    ➕ Add Recipe
+                                </button>
+                                <button
+                                    onClick={() => setActiveTab('list')}
+                                    className={`py-4 px-2 border-b-2 font-medium text-sm ${
+                                        activeTab === 'list'
+                                            ? 'border-blue-500 text-blue-600'
+                                            : 'border-transparent text-gray-500 hover:text-gray-700'
+                                    }`}
+                                >
+                                    📖 My Recipe Book ({recipes.length})
+                                </button>
+                            </div>
+                        </div>
+                    </nav>
+
+                    <main className="max-w-6xl mx-auto px-4 py-8">
+                        <div className="bg-white rounded-lg shadow-sm border p-6">
+                            {activeTab === 'add' ? renderForm() : renderRecipeList()}
+                        </div>
+                    </main>
+                </div>
+            );
+        };
+
+        ReactDOM.render(<RecipeBookApp />, document.getElementById('root'));
+    </script>
+</body>
+</html>
